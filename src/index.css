@@ -1,0 +1,78 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-lilita: "Lilita One", cursive, sans-serif;
+  --font-marker: "Permanent Marker", cursive, sans-serif;
+  --font-pacifico: "Pacifico", cursive, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #F2F1F7;
+    color: #14141A;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.dark {
+    background-color: #14141A;
+    color: #FFFFFF;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Diagonal striped progress bars matching reference UI */
+.progress-stripes-violet {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #6d36e8 0px,
+    #6d36e8 6px,
+    #4b1d95 6px,
+    #4b1d95 12px
+  );
+}
+
+.progress-stripes-track {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #25252e 0px,
+    #25252e 6px,
+    #18181f 6px,
+    #18181f 12px
+  );
+}
+
+/* Crisp thermal receipt serrated edges */
+.receipt-edge-top {
+  background-image: linear-gradient(135deg, #ffffff 50%, transparent 50%),
+    linear-gradient(225deg, #ffffff 50%, transparent 50%);
+  background-position: top left;
+  background-size: 12px 8px;
+  background-repeat: repeat-x;
+}
+
+.receipt-edge-bottom {
+  background-image: linear-gradient(315deg, #ffffff 50%, transparent 50%),
+    linear-gradient(45deg, #ffffff 50%, transparent 50%);
+  background-position: bottom left;
+  background-size: 12px 8px;
+  background-repeat: repeat-x;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

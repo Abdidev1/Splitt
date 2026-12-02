@@ -1,0 +1,6 @@
+{
+  "name": "SnapSplit",
+  "description": "Turn any restaurant receipt into a finished bill split in under 10 seconds, with no sign-up and no typing.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
