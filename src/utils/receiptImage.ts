@@ -1,3 +1,5 @@
+import nebulaBgUrl from '../assets/images/splitt-nebula-bg.jpg';
+import wordmarkUrl from '../assets/images/splitt-wordmark.png';
 import type { BillRoom } from '../types/bill.ts';
 import { computeBillSummary, formatMoney, type PersonBreakdown } from './splitMath.ts';
 
@@ -38,21 +40,6 @@ function drawZigzagEdge(
   ctx.fill();
 }
 
-function drawSparkIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number) {
-  ctx.save();
-  ctx.fillStyle = '#FACC15';
-  ctx.beginPath();
-  const r = size / 2;
-  ctx.moveTo(cx, cy - r);
-  ctx.quadraticCurveTo(cx + r * 0.18, cy - r * 0.18, cx + r, cy);
-  ctx.quadraticCurveTo(cx + r * 0.18, cy + r * 0.18, cx, cy + r);
-  ctx.quadraticCurveTo(cx - r * 0.18, cy + r * 0.18, cx - r, cy);
-  ctx.quadraticCurveTo(cx - r * 0.18, cy - r * 0.18, cx, cy - r);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
 function drawDashedLine(
   ctx: CanvasRenderingContext2D,
   x1: number,
@@ -80,6 +67,26 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
   return `${out}…`;
 }
 
+function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function drawNebulaFallback(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, '#0D2B2F');
+  grad.addColorStop(0.28, '#4E2E8D');
+  grad.addColorStop(0.55, '#8A2BE2');
+  grad.addColorStop(0.8, '#458AC2');
+  grad.addColorStop(1, '#12E29B');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+}
+
 export interface GeneratedReceiptImage {
   dataUrl: string;
   blob: Blob;
@@ -87,12 +94,16 @@ export interface GeneratedReceiptImage {
 
 export async function generateReceiptImage(
   bill: BillRoom,
-  shareUrl: string,
   focusParticipantId?: string
 ): Promise<GeneratedReceiptImage> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await document.fonts.ready;
   }
+
+  const [bgImg, logoImg] = await Promise.all([
+    loadImageElement(nebulaBgUrl),
+    loadImageElement(wordmarkUrl),
+  ]);
 
   const summary = computeBillSummary(bill);
   const activeBreakdowns: PersonBreakdown[] = summary.breakdowns.filter((b) => {
@@ -112,31 +123,34 @@ export async function generateReceiptImage(
   const contentX = paperX + innerPad;
   const contentW = paperW - innerPad * 2;
   const toothH = 9;
+  const topBrandSpace = 68;
+  const bottomOuterMargin = 26;
 
   // Pre-calculate total height accurately
-  let h = 24; // top margin
+  let h = topBrandSpace;
   h += toothH;
-  h += 92; // Merchant header + total summary
+  h += 72; // Merchant title + total summary
   h += 18; // divider
 
-  for (const b of sections) {
+  for (let i = 0; i < sections.length; i++) {
+    const b = sections[i];
     h += 40; // person header bar
     h += Math.max(1, b.lines.length) * 24; // item rows
-    h += 12;
+    h += 6;
     if (b.taxCents > 0) h += 20;
     if (b.serviceChargeCents > 0) h += 20;
     if (b.tipCents > 0) h += 20;
-    h += 24; // section bottom padding & divider
+    h += i < sections.length - 1 ? 30 : 12;
   }
 
   const hasPayment = bill.paymentInfo.handle.trim().length > 0;
   if (hasPayment) {
-    h += 68;
+    h += 64;
   }
 
-  h += 64; // SnapSplit footer tag + link
+  h += 16; // clean bottom paper padding before teeth
   h += toothH;
-  h += 24; // bottom outer margin
+  h += bottomOuterMargin;
 
   const canvas = document.createElement('canvas');
   canvas.width = outerW * scale;
@@ -148,49 +162,71 @@ export async function generateReceiptImage(
 
   ctx.scale(scale, scale);
 
-  // Soft canvas background
-  ctx.fillStyle = '#F1F5F9';
-  ctx.fillRect(0, 0, outerW, h);
+  // Lush pine -> purple -> mint nebula backdrop
+  if (bgImg) {
+    ctx.drawImage(bgImg, 0, 0, outerW, h);
+  } else {
+    drawNebulaFallback(ctx, outerW, h);
+  }
 
-  // Subtle paper drop shadow
-  const paperTop = 24 + toothH;
-  const paperBottom = h - 24 - toothH;
+  // Crisp top-left Splitt. wordmark (matching the attached nebula banner)
+  if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+    const logoH = 34;
+    const logoW = Math.round((logoImg.naturalWidth / logoImg.naturalHeight) * logoH);
+    ctx.drawImage(logoImg, padOuter + 2, 18, logoW, logoH);
+  } else {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 28px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    const text = 'Splitt';
+    ctx.fillText(text, padOuter + 2, 44);
+    const tw = ctx.measureText(text).width;
+    ctx.fillStyle = '#03FA21';
+    ctx.beginPath();
+    ctx.arc(padOuter + 2 + tw + 6, 40, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Receipt paper geometry & crisp elevation over gradient
+  const paperTop = topBrandSpace + toothH;
+  const paperBottom = h - bottomOuterMargin - toothH;
   const paperBodyH = paperBottom - paperTop;
 
   ctx.save();
-  ctx.shadowColor = 'rgba(15, 23, 42, 0.08)';
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 6;
+  ctx.shadowColor = 'rgba(11, 15, 25, 0.28)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(paperX, paperTop, paperW, paperBodyH);
   ctx.restore();
 
   // Top & bottom serrated thermal receipt edges
   ctx.fillStyle = '#FFFFFF';
-  drawZigzagEdge(ctx, paperX, 24, paperW, 14, toothH, true);
+  drawZigzagEdge(ctx, paperX, topBrandSpace, paperW, 14, toothH, true);
   drawZigzagEdge(ctx, paperX, paperBottom, paperW, 14, toothH, false);
 
-  let y = paperTop + 22;
+  let y = paperTop + 26;
 
-  // Brand micro-header
-  drawSparkIcon(ctx, contentX + 8, y - 4, 15);
-  ctx.fillStyle = '#0F172A';
-  ctx.font = '700 13px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('Splitt', contentX + 22, y);
-
-  ctx.fillStyle = '#64748B';
-  ctx.font = '500 11px "JetBrains Mono", monospace';
-  ctx.textAlign = 'right';
-  ctx.fillText(bill.dateLabel || 'RECEIPT SPLIT', contentX + contentW, y);
-
-  y += 28;
+  // Date right-aligned cleanly on merchant baseline
+  const dateText = (bill.dateLabel || '').trim();
+  let dateW = 0;
+  if (dateText) {
+    ctx.fillStyle = '#64748B';
+    ctx.font = '500 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(dateText, contentX + contentW, y - 2);
+    dateW = ctx.measureText(dateText).width + 12;
+  }
 
   // Merchant title
   ctx.fillStyle = '#0F172A';
-  ctx.font = '800 21px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = '800 20px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(truncateText(ctx, bill.merchantName.toUpperCase(), contentW), contentX, y);
+  ctx.fillText(
+    truncateText(ctx, bill.merchantName.toUpperCase(), contentW - dateW),
+    contentX,
+    y
+  );
 
   y += 22;
   ctx.fillStyle = '#475569';
@@ -232,7 +268,7 @@ export async function generateReceiptImage(
       : b.participant.name;
     ctx.fillText(truncateText(ctx, nameLabel, contentW - 120), contentX + 24, y + 4.5);
 
-    // Owed badge / total
+    // Person total
     ctx.fillStyle = b.participant.settled ? '#10B981' : '#0F172A';
     ctx.font = '700 15px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
@@ -288,8 +324,8 @@ export async function generateReceiptImage(
     if (b.serviceChargeCents > 0) drawSubLine('Service charge', b.serviceChargeCents);
     if (b.tipCents > 0) drawSubLine('Proportional tip', b.tipCents);
 
-    y += 10;
     if (sIdx < sections.length - 1) {
+      y += 10;
       drawDashedLine(ctx, contentX, y, contentX + contentW, '#E2E8F0');
       y += 22;
     }
@@ -297,7 +333,7 @@ export async function generateReceiptImage(
 
   // Optional payment details strip
   if (hasPayment) {
-    y += 4;
+    y += 12;
     ctx.fillStyle = '#ECFDF5';
     ctx.beginPath();
     ctx.roundRect(contentX, y, contentW, 50, 8);
@@ -318,26 +354,12 @@ export async function generateReceiptImage(
 
     ctx.fillStyle = '#0F172A';
     ctx.font = '700 13.5px "JetBrains Mono", monospace';
-    ctx.fillText(truncateText(ctx, bill.paymentInfo.handle.trim(), contentW - 28), contentX + 14, y + 38);
-
-    y += 64;
+    ctx.fillText(
+      truncateText(ctx, bill.paymentInfo.handle.trim(), contentW - 28),
+      contentX + 14,
+      y + 38
+    );
   }
-
-  // Footer Splitt tag + link
-  drawDashedLine(ctx, contentX, y, contentX + contentW);
-  y += 20;
-
-  drawSparkIcon(ctx, contentX + 7, y - 4, 13);
-  ctx.fillStyle = '#0F172A';
-  ctx.font = '700 11.5px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('Split in 10s with Splitt', contentX + 19, y);
-
-  y += 17;
-  const cleanUrl = shareUrl.replace(/^https?:\/\//, '');
-  ctx.fillStyle = '#10B981';
-  ctx.font = '500 10.5px "JetBrains Mono", monospace';
-  ctx.fillText(truncateText(ctx, cleanUrl, contentW), contentX, y);
 
   const dataUrl = canvas.toDataURL('image/png');
   const blob = await new Promise<Blob>((resolve, reject) => {

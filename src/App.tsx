@@ -5,12 +5,19 @@ import { computeBillSummary, formatMoney } from './utils/splitMath.ts';
 import { LandingView, type RecentSplitSummary } from './components/LandingView.tsx';
 import { BillWorkspace } from './components/BillWorkspace.tsx';
 import { SnapSplitLogo } from './components/SnapSplitLogo.tsx';
+import { AppDownloadPage } from './components/AppDownloadPage.tsx';
+import { OfflineIndicator } from './components/OfflineIndicator.tsx';
+import { getApiUrl, loadLocalBillRoom, saveLocalBillRoom } from './utils/apiBase.ts';
 
 const RECENT_SPLITS_KEY = 'snapsplit_recent_v1';
 
 function extractBillIdFromPath(pathname: string): string | null {
   const match = pathname.match(/^\/b\/([a-zA-Z0-9_-]{4,24})\/?$/);
   return match ? match[1] : null;
+}
+
+function isDownloadPath(pathname: string): boolean {
+  return /^\/download\/?$/.test(pathname);
 }
 
 function loadRecentSplits(): RecentSplitSummary[] {
@@ -71,6 +78,9 @@ export default function App() {
   const [routeBillId, setRouteBillId] = useState<string | null>(() =>
     extractBillIdFromPath(window.location.pathname)
   );
+  const [routeDownload, setRouteDownload] = useState<boolean>(() =>
+    isDownloadPath(window.location.pathname)
+  );
   const [activeBill, setActiveBill] = useState<BillRoom | null>(null);
   const [loadingBill, setLoadingBill] = useState<boolean>(() =>
     Boolean(extractBillIdFromPath(window.location.pathname))
@@ -85,6 +95,7 @@ export default function App() {
     const onPopState = () => {
       const nextId = extractBillIdFromPath(window.location.pathname);
       setRouteBillId(nextId);
+      setRouteDownload(isDownloadPath(window.location.pathname));
       if (!nextId) {
         setActiveBill(null);
         setBillError(null);
@@ -107,7 +118,15 @@ export default function App() {
     setLoadingBill(true);
     setBillError(null);
 
-    fetch(`/api/bills/${encodeURIComponent(routeBillId)}`)
+    const localFirst = routeBillId.startsWith('loc_') ? loadLocalBillRoom(routeBillId) : null;
+    if (localFirst) {
+      setActiveBill(localFirst);
+      setRecentSplits(saveRecentSplit(localFirst));
+      setLoadingBill(false);
+      return;
+    }
+
+    fetch(getApiUrl(`/api/bills/${encodeURIComponent(routeBillId)}`))
       .then(async (res) => {
         const data = await res.json();
         if (!res.ok) {
@@ -117,12 +136,20 @@ export default function App() {
       })
       .then((bill) => {
         if (cancelled) return;
+        saveLocalBillRoom(bill);
         setActiveBill(bill);
         setRecentSplits(saveRecentSplit(bill));
         setLoadingBill(false);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        const cached = loadLocalBillRoom(routeBillId);
+        if (cached) {
+          setActiveBill(cached);
+          setRecentSplits(saveRecentSplit(cached));
+          setLoadingBill(false);
+          return;
+        }
         setBillError(err instanceof Error ? err.message : 'Unable to open this bill split.');
         setLoadingBill(false);
       });
@@ -136,6 +163,7 @@ export default function App() {
     setActiveBill(bill);
     setBillError(null);
     setLoadingBill(false);
+    setRouteDownload(false);
     setRouteBillId(bill.id);
     setRecentSplits(saveRecentSplit(bill));
     window.history.pushState({}, '', `/b/${bill.id}`);
@@ -144,12 +172,23 @@ export default function App() {
   const navigateToExistingId = useCallback((billId: string) => {
     setActiveBill(null);
     setBillError(null);
+    setRouteDownload(false);
     setRouteBillId(billId);
     window.history.pushState({}, '', `/b/${billId}`);
   }, []);
 
+  const navigateToDownload = useCallback(() => {
+    setRouteBillId(null);
+    setActiveBill(null);
+    setBillError(null);
+    setLoadingBill(false);
+    setRouteDownload(true);
+    window.history.pushState({}, '', '/download');
+  }, []);
+
   const navigateHome = useCallback(() => {
     setRouteBillId(null);
+    setRouteDownload(false);
     setActiveBill(null);
     setBillError(null);
     setLoadingBill(false);
@@ -158,6 +197,7 @@ export default function App() {
   }, []);
 
   const handleBillUpdated = useCallback((updated: BillRoom) => {
+    saveLocalBillRoom(updated);
     setRecentSplits(saveRecentSplit(updated));
   }, []);
 
@@ -199,23 +239,43 @@ export default function App() {
     }
 
     return (
-      <BillWorkspace
-        initialBill={activeBill}
-        onBackHome={navigateHome}
-        onBillUpdated={handleBillUpdated}
-        isDark={isDark}
-        onToggleTheme={toggleTheme}
-      />
+      <>
+        <BillWorkspace
+          initialBill={activeBill}
+          onBackHome={navigateHome}
+          onBillUpdated={handleBillUpdated}
+          isDark={isDark}
+          onToggleTheme={toggleTheme}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  if (routeDownload) {
+    return (
+      <>
+        <AppDownloadPage
+          onBackHome={navigateHome}
+          isDark={isDark}
+          onToggleTheme={toggleTheme}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
   return (
-    <LandingView
-      onBillCreated={navigateToBill}
-      onOpenExisting={navigateToExistingId}
-      recentSplits={recentSplits}
-      isDark={isDark}
-      onToggleTheme={toggleTheme}
-    />
+    <>
+      <LandingView
+        onBillCreated={navigateToBill}
+        onOpenExisting={navigateToExistingId}
+        onOpenDownload={navigateToDownload}
+        recentSplits={recentSplits}
+        isDark={isDark}
+        onToggleTheme={toggleTheme}
+      />
+      <OfflineIndicator />
+    </>
   );
 }

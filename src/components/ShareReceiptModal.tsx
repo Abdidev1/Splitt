@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Download, ExternalLink, Share2, X } from 'lucide-react';
 import type { BillRoom } from '../types/bill.ts';
+import { isNativeApp } from '../utils/apiBase.ts';
+import { saveReceiptPngNative, shareReceiptPngNative } from '../utils/nativeShare.ts';
 import { generateReceiptImage } from '../utils/receiptImage.ts';
 import { buildShareText, computeBillSummary } from '../utils/splitMath.ts';
 
@@ -15,6 +17,7 @@ export function ShareReceiptModal({ bill, shareUrl, onClose }: ShareReceiptModal
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageBlob, setImageBlob] = useState<Blob | null>(null);
   const [generating, setGenerating] = useState(true);
+  const [downloaded, setDownloaded] = useState(false);
   const [copiedImg, setCopiedImg] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
@@ -24,7 +27,7 @@ export function ShareReceiptModal({ bill, shareUrl, onClose }: ShareReceiptModal
   useEffect(() => {
     let cancelled = false;
     setGenerating(true);
-    generateReceiptImage(bill, shareUrl, focusId === 'all' ? undefined : focusId)
+    generateReceiptImage(bill, focusId === 'all' ? undefined : focusId)
       .then((res) => {
         if (cancelled) return;
         setImageUrl(res.dataUrl);
@@ -37,36 +40,66 @@ export function ShareReceiptModal({ bill, shareUrl, onClose }: ShareReceiptModal
     return () => {
       cancelled = true;
     };
-  }, [bill, shareUrl, focusId]);
+  }, [bill, focusId]);
 
   const shareText = buildShareText(bill, summary, shareUrl);
   const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
 
-  const handleDownload = () => {
+  const slug = bill.merchantName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  const fileName = `splitt-${slug || 'receipt'}.png`;
+
+  const handleDownload = async () => {
     if (!imageUrl) return;
+    if (isNativeApp()) {
+      try {
+        const res = await saveReceiptPngNative(imageUrl, fileName);
+        setDownloaded(true);
+        setShareNote(`Saved to ${res.location}`);
+        window.setTimeout(() => setDownloaded(false), 2600);
+        return;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Could not save PNG to device.';
+        setShareNote(msg);
+        return;
+      }
+    }
+
     const link = document.createElement('a');
-    const slug = bill.merchantName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-    link.download = `splitt-${slug || 'receipt'}.png`;
+    link.download = fileName;
     link.href = imageUrl;
+    document.body.appendChild(link);
     link.click();
+    link.remove();
+    setDownloaded(true);
+    setShareNote('Receipt PNG downloaded.');
+    window.setTimeout(() => setDownloaded(false), 2200);
   };
 
   const handleNativeShare = async () => {
-    if (!imageBlob) return;
-    const file = new File([imageBlob], 'splitt-receipt.png', { type: 'image/png' });
+    if (!imageUrl || !imageBlob) return;
+    if (isNativeApp()) {
+      try {
+        await shareReceiptPngNative(imageUrl, fileName, `${bill.merchantName} Split`);
+        return;
+      } catch {
+        await handleDownload();
+        return;
+      }
+    }
+
+    const file = new File([imageBlob], fileName, { type: 'image/png' });
     if (navigator.share && navigator.canShare?.({ files: [file] })) {
       try {
         await navigator.share({
           files: [file],
           title: `${bill.merchantName} Split — Splitt`,
-          text: shareText,
         });
         return;
       } catch (err: unknown) {
         if (err instanceof Error && err.name === 'AbortError') return;
       }
     }
-    handleDownload();
+    await handleDownload();
     setShareNote('Receipt PNG downloaded — drop it straight into your group chat.');
   };
 
@@ -77,8 +110,7 @@ export function ShareReceiptModal({ bill, shareUrl, onClose }: ShareReceiptModal
       setCopiedImg(true);
       setTimeout(() => setCopiedImg(false), 2200);
     } catch {
-      handleDownload();
-      setShareNote('Receipt image saved to downloads.');
+      await handleDownload();
     }
   };
 
@@ -208,8 +240,8 @@ export function ShareReceiptModal({ bill, shareUrl, onClose }: ShareReceiptModal
               disabled={!imageUrl}
               className="min-h-[42px] px-3 rounded-full border border-black/10 dark:border-white/15 hover:bg-black/5 dark:hover:bg-white/10 text-[#14141A] dark:text-slate-100 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
             >
-              <Download className="w-4 h-4" />
-              <span>Download</span>
+              {downloaded ? <Check className="w-4 h-4 text-[#5E28D6] dark:text-[#BAF93A]" /> : <Download className="w-4 h-4" />}
+              <span>{downloaded ? 'Saved' : 'Download'}</span>
             </button>
 
             <button

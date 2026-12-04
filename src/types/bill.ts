@@ -35,6 +35,7 @@ export interface BillRoom {
   paymentInfo: PaymentInfo;
   receiptImageDataUrl?: string;
   scanSource?: 'ai' | 'local';
+  scanNote?: string;
   createdAt: number;
   updatedAt: number;
 }

@@ -26,6 +26,8 @@ import { SnapSplitLogo } from './SnapSplitLogo.tsx';
 import { QuickPriceKeypad } from './QuickPriceKeypad.tsx';
 import { ShareReceiptModal } from './ShareReceiptModal.tsx';
 import { MetaballButton } from './MetaballButton.tsx';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { getApiUrl, getWsUrl, saveLocalBillRoom } from '../utils/apiBase.ts';
 
 interface BillWorkspaceProps {
   initialBill: BillRoom;
@@ -122,12 +124,16 @@ export function BillWorkspace({
   }, [bill.id]);
 
   useEffect(() => {
+    if (bill.id.startsWith('loc_')) {
+      setWsConnected(false);
+      return;
+    }
+
     let closedByUnmount = false;
 
     function connect() {
       if (closedByUnmount) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws?billId=${encodeURIComponent(bill.id)}`);
+      const ws = new WebSocket(getWsUrl(`/ws?billId=${encodeURIComponent(bill.id)}`));
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -180,13 +186,21 @@ export function BillWorkspace({
   }, [bill.id]);
 
   const dispatchAction = (action: BillAction) => {
-    setBill((prev) => applyBillAction(prev, action));
+    setBill((prev) => {
+      const next = applyBillAction(prev, action);
+      saveLocalBillRoom(next);
+      return next;
+    });
+
+    if (bill.id.startsWith('loc_')) {
+      return;
+    }
 
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'action', action }));
     } else {
-      void fetch(`/api/bills/${encodeURIComponent(bill.id)}/action`, {
+      void fetch(getApiUrl(`/api/bills/${encodeURIComponent(bill.id)}/action`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action }),
@@ -378,7 +392,7 @@ export function BillWorkspace({
   return (
     <div className="min-h-screen flex flex-col bg-[#F2F1F7] dark:bg-[#14141A] text-[#14141A] dark:text-white pb-28 lg:pb-12 transition-colors">
       {/* Compact Sticky Header */}
-      <header className="sticky top-0 z-30 bg-[#F2F1F7]/85 dark:bg-[#14141A]/85 backdrop-blur-xl border-b border-black/5 dark:border-white/10">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top,0px)] bg-[#F2F1F7]/85 dark:bg-[#14141A]/85 backdrop-blur-xl border-b border-black/5 dark:border-white/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -438,6 +452,10 @@ export function BillWorkspace({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden md:inline-flex">
+              <PWAInstallButton compact />
+            </div>
+
             <button
               type="button"
               onClick={onToggleTheme}
@@ -470,7 +488,8 @@ export function BillWorkspace({
         {showLocalNotice && (
           <div className="rounded-2xl border border-[#5E28D6]/25 dark:border-[#88F7F4]/30 bg-[#5E28D6]/8 dark:bg-[#88F7F4]/10 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-[#14141A] dark:text-[#88F7F4]">
             <span>
-              Read with offline browser OCR (AI scanner was busy or at limit). Tap any item name or price to adjust if needed.
+              {bill.scanNote ||
+                'Scanned on-device with Splitt Reader. Tap any item name or price to adjust if needed.'}
             </span>
             <button
               type="button"

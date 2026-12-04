@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Splitt — Split Any Bill in Under 10 Seconds</title>
+    <meta name="description" content="Snap a photo of any receipt, tap what you ordered, and share a crisp receipt-style split image with proportional tax and tip in seconds." />
+    <meta property="og:title" content="Splitt — Split Any Bill in Under 10 Seconds" />
+    <meta property="og:description" content="Snap a photo of any restaurant receipt, tap what you ordered, and share a crisp receipt-style split image with proportional tax and tip in seconds." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#5E28D6" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Splitt" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('snapsplit_theme_v1');
+          var isDark = saved === null || saved === 'dark';
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.style.backgroundColor = isDark ? '#5E28D6' : '#F4F2FB';
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+          document.documentElement.style.backgroundColor = '#5E28D6';
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600;700&family=Lilita+One&family=Pacifico&family=Permanent+Marker&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="/assets/index-B0ZSCQ2H.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CJ3hdh1j.css">
+  <link rel="manifest" href="/manifest.webmanifest"></head>
+  <body class="bg-[#F4F2FB] dark:bg-[#5E28D6] text-[#14141A] dark:text-white antialiased selection:bg-[#BAF93A]/40">
+    <div id="root">
+      <div
+        style="min-height:100dvh;width:100%;display:flex;align-items:center;justify-content:center;background:#5E28D6;"
+      >
+        <img
+          src="/splitt-logo-splash.png"
+          alt="Splitt."
+          style="width:min(64vw, 260px);height:auto;object-fit:contain;display:block;"
+        />
+      </div>
+    </div>
+  </body>
+</html>

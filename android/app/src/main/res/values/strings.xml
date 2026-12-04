@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Splitt</string>
+    <string name="title_activity_main">Splitt</string>
+    <string name="package_name">app.splitt.billsplitter</string>
+    <string name="custom_url_scheme">app.splitt.billsplitter</string>
+</resources>

@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   Camera,
+  Download,
   Loader2,
   Moon,
   Receipt,
@@ -12,8 +13,10 @@ import {
 } from 'lucide-react';
 import { CameraModal } from './CameraModal.tsx';
 import { MetaballButton } from './MetaballButton.tsx';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { prepareReceiptImage } from '../utils/imagePrep.ts';
 import { runLocalReceiptOcr } from '../utils/localReceiptOcr.ts';
+import { createOfflineBillRoom, getApiUrl, isNativeApp } from '../utils/apiBase.ts';
 import type { BillRoom } from '../types/bill.ts';
 
 export interface RecentSplitSummary {
@@ -27,6 +30,7 @@ export interface RecentSplitSummary {
 interface LandingViewProps {
   onBillCreated: (bill: BillRoom) => void;
   onOpenExisting: (billId: string) => void;
+  onOpenDownload?: () => void;
   recentSplits: RecentSplitSummary[];
   isDark: boolean;
   onToggleTheme: () => void;
@@ -35,6 +39,7 @@ interface LandingViewProps {
 export function LandingView({
   onBillCreated,
   onOpenExisting,
+  onOpenDownload,
   recentSplits,
   isDark,
   onToggleTheme,
@@ -50,6 +55,8 @@ export function LandingView({
 
   const [scanStatusText, setScanStatusText] = useState('Building your live group split room');
 
+  const cloudUnpublishedUntilRef = useRef<number>(0);
+
   const processReceiptFile = async (file: File) => {
     setErrorMsg(null);
     setLastFile(file);
@@ -57,59 +64,114 @@ export function LandingView({
     setIsScanning(true);
     const controller = new AbortController();
     scanAbortRef.current = controller;
-    const timer = window.setTimeout(() => controller.abort('timeout'), 60_000);
+    const timer = window.setTimeout(() => controller.abort('timeout'), 75_000);
 
     try {
       const prepared = await prepareReceiptImage(file);
       const bodyStr = JSON.stringify(prepared);
 
       let shouldFallbackToLocal = false;
+      let fallbackStatusText = 'Reading receipt on your device…';
+      let fallbackScanNote =
+        'Scanned on-device with Splitt Reader. Tap any item name or price to adjust if needed.';
+      let skipRemoteSave = false;
       let aiErrorMsg: string | null = null;
 
-      try {
-        const res = await fetch('/api/scan-receipt', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: bodyStr,
-          signal: controller.signal,
-        });
+      const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const cloudRecentlyUnpublished =
+        isNativeApp() && Date.now() < cloudUnpublishedUntilRef.current;
 
-        const raw = await res.text();
-        let data: { bill?: BillRoom; error?: string } = {};
-        try {
-          data = raw ? (JSON.parse(raw) as { bill?: BillRoom; error?: string }) : {};
-        } catch {
-          data = {};
-        }
-
-        if (res.ok && data.bill) {
-          setLastFile(null);
-          onBillCreated(data.bill);
-          return;
-        }
-
-        aiErrorMsg = data.error || 'Could not read receipt photo.';
-        // Automatically fall back to offline browser OCR on quota, demand, timeout, or missing-key responses
-        if (res.status !== 422 && res.status !== 400) {
-          shouldFallbackToLocal = true;
-        } else {
-          throw new Error(aiErrorMsg);
-        }
-      } catch (fetchErr: unknown) {
-        if (fetchErr instanceof Error && fetchErr.name === 'AbortError') {
-          throw fetchErr;
-        }
-        if (aiErrorMsg && !shouldFallbackToLocal) {
-          throw fetchErr;
-        }
+      if (offlineNow) {
         shouldFallbackToLocal = true;
+        skipRemoteSave = true;
+        fallbackStatusText = 'Offline mode — reading receipt on your device…';
+        fallbackScanNote =
+          'Scanned offline on your device. Tap any item name or price to adjust if needed.';
+      } else if (cloudRecentlyUnpublished) {
+        shouldFallbackToLocal = true;
+        skipRemoteSave = true;
+        fallbackStatusText = 'Reading receipt with on-device scanner…';
+        fallbackScanNote =
+          'Scanned on-device with Splitt Reader (cloud AI server is offline or not published). Tap any item to adjust.';
+      } else {
+        const aiCtrl = new AbortController();
+        const onMainAbort = () => aiCtrl.abort(controller.signal.reason || 'aborted');
+        controller.signal.addEventListener('abort', onMainAbort, { once: true });
+        const aiTimer = window.setTimeout(() => aiCtrl.abort('ai-timeout'), 20_000);
+
+        try {
+          const res = await fetch(getApiUrl('/api/scan-receipt'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: bodyStr,
+            signal: aiCtrl.signal,
+          });
+
+          const raw = await res.text();
+          let data: { bill?: BillRoom; error?: string } = {};
+          let parsedJson = false;
+          try {
+            if (raw.trim().startsWith('{')) {
+              data = JSON.parse(raw) as { bill?: BillRoom; error?: string };
+              parsedJson = true;
+            }
+          } catch {
+            data = {};
+          }
+
+          if (res.ok && data.bill) {
+            setLastFile(null);
+            onBillCreated(data.bill);
+            return;
+          }
+
+          aiErrorMsg = data.error || 'Could not read receipt photo.';
+          // Only abort immediately on explicit 400/422 validation errors from the actual AI JSON endpoint
+          if (parsedJson && (res.status === 422 || res.status === 400)) {
+            throw new Error(aiErrorMsg);
+          }
+
+          shouldFallbackToLocal = true;
+          if (res.status === 429) {
+            fallbackStatusText = 'AI rate limit reached — reading receipt on your device…';
+            fallbackScanNote =
+              'Scanned on-device because the cloud AI scanner reached its rate limit. Tap any item to edit.';
+          } else if (res.status === 404 || res.status === 401 || res.status === 403 || !parsedJson) {
+            if (isNativeApp()) {
+              cloudUnpublishedUntilRef.current = Date.now() + 60_000;
+            }
+            skipRemoteSave = true;
+            fallbackStatusText = 'Reading receipt with on-device scanner…';
+            fallbackScanNote =
+              'Scanned on-device with Splitt Reader (cloud AI server is offline or not published). Tap any item to adjust.';
+          } else {
+            fallbackStatusText = 'Cloud AI busy — reading receipt on your device…';
+            fallbackScanNote =
+              'Scanned on-device because the cloud AI server was temporarily busy. Tap any item to adjust.';
+          }
+        } catch (fetchErr: unknown) {
+          if (controller.signal.aborted) {
+            throw fetchErr;
+          }
+          if (aiErrorMsg && !shouldFallbackToLocal) {
+            throw fetchErr;
+          }
+          shouldFallbackToLocal = true;
+          skipRemoteSave = isNativeApp();
+          fallbackStatusText = 'Cloud AI unreachable — reading receipt on your device…';
+          fallbackScanNote =
+            'Scanned on-device because the cloud AI server could not be reached. Tap any item to adjust.';
+        } finally {
+          window.clearTimeout(aiTimer);
+          controller.signal.removeEventListener('abort', onMainAbort);
+        }
       }
 
       if (shouldFallbackToLocal) {
         if (controller.signal.aborted) {
           throw new DOMException('Aborted', 'AbortError');
         }
-        setScanStatusText('AI scanner busy — switching to offline browser reader…');
+        setScanStatusText(fallbackStatusText);
         const parsedBill = await runLocalReceiptOcr(file, (status) => {
           if (!controller.signal.aborted) {
             setScanStatusText(status);
@@ -120,19 +182,33 @@ export function LandingView({
           throw new DOMException('Aborted', 'AbortError');
         }
 
-        const saveRes = await fetch('/api/bills', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ parsedBill }),
-          signal: controller.signal,
-        });
-        const saveData = (await saveRes.json()) as { bill?: BillRoom; error?: string };
-        if (!saveRes.ok || !saveData.bill) {
-          throw new Error(saveData.error || aiErrorMsg || 'Could not save scanned receipt.');
+        if (!skipRemoteSave) {
+          try {
+            const saveRes = await fetch(getApiUrl('/api/bills'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ parsedBill: { ...parsedBill, scanNote: fallbackScanNote } }),
+              signal: controller.signal,
+            });
+            const saveRaw = await saveRes.text();
+            if (saveRes.ok && saveRaw.trim().startsWith('{')) {
+              const saveData = JSON.parse(saveRaw) as { bill?: BillRoom };
+              if (saveData.bill) {
+                setLastFile(null);
+                onBillCreated(saveData.bill);
+                return;
+              }
+            }
+          } catch (saveErr: unknown) {
+            if (controller.signal.aborted) {
+              throw saveErr;
+            }
+          }
         }
 
+        const offlineBill = createOfflineBillRoom({ parsedBill, scanNote: fallbackScanNote });
         setLastFile(null);
-        onBillCreated(saveData.bill);
+        onBillCreated(offlineBill);
       }
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') {
@@ -177,7 +253,7 @@ export function LandingView({
     setErrorMsg(null);
     setIsLoadingSample(true);
     try {
-      const res = await fetch('/api/bills', {
+      const res = await fetch(getApiUrl('/api/bills'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ preset: 'sample' }),
@@ -185,8 +261,8 @@ export function LandingView({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not load sample bill.');
       onBillCreated(data.bill as BillRoom);
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load sample bill.');
+    } catch {
+      onBillCreated(createOfflineBillRoom({ preset: 'sample' }));
     } finally {
       setIsLoadingSample(false);
     }
@@ -196,7 +272,7 @@ export function LandingView({
     setErrorMsg(null);
     setIsLoadingSample(true);
     try {
-      const res = await fetch('/api/bills', {
+      const res = await fetch(getApiUrl('/api/bills'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ preset: 'blank' }),
@@ -204,8 +280,8 @@ export function LandingView({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not create split.');
       onBillCreated(data.bill as BillRoom);
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to create split.');
+    } catch {
+      onBillCreated(createOfflineBillRoom({ preset: 'blank' }));
     } finally {
       setIsLoadingSample(false);
     }
@@ -213,7 +289,7 @@ export function LandingView({
 
   return (
     <div
-      className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between bg-[#F4F2FB] dark:bg-[#5E28D6] text-[#14141A] dark:text-white transition-colors"
+      className="relative min-h-[100dvh] w-full overflow-x-hidden flex flex-col justify-between bg-[#F4F2FB] dark:bg-[#5E28D6] text-[#14141A] dark:text-white"
       onDragOver={(e) => {
         e.preventDefault();
         setDragActive(true);
@@ -251,19 +327,21 @@ export function LandingView({
         />
       </svg>
 
-      {/* Single Integrated Top Bar (No separate upper line) */}
-      <div className="relative z-10 w-full max-w-2xl mx-auto px-5 sm:px-8 pt-6 sm:pt-8 flex items-center justify-between gap-2">
+      {/* Single Integrated Top Bar with notch/status-bar safe-area padding */}
+      <div className="relative z-10 w-full max-w-2xl mx-auto px-4 sm:px-8 pt-[calc(env(safe-area-inset-top,0px)+1rem)] sm:pt-8 flex items-center justify-between gap-2">
         <a href="/" className="font-display font-bold text-xl sm:text-2xl tracking-tight whitespace-nowrap shrink-0">
           Splitt<span className="text-[#5E28D6] dark:text-[#BAF93A]">.</span>
         </a>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <PWAInstallButton compact onFallbackClick={onOpenDownload} />
+
           <button
             type="button"
             onClick={onToggleTheme}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             aria-pressed={!isDark}
-            className="min-h-[38px] px-3 rounded-full border border-black/10 dark:border-white/25 bg-white/85 dark:bg-white/12 hover:bg-white dark:hover:bg-white/20 text-xs font-semibold text-[#14141A] dark:text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 backdrop-blur-md transition-colors cursor-pointer"
+            className="min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 rounded-full border border-black/10 dark:border-white/25 bg-white/85 dark:bg-white/12 hover:bg-white dark:hover:bg-white/20 text-xs font-semibold text-[#14141A] dark:text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 backdrop-blur-md transition-colors cursor-pointer"
           >
             {isDark ? (
               <>
@@ -282,7 +360,7 @@ export function LandingView({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isScanning}
-            className="min-h-[38px] px-3.5 rounded-full bg-[#BAF93A] hover:bg-[#aef02b] text-[#14141A] text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            className="min-h-[36px] sm:min-h-[38px] px-3 sm:px-3.5 rounded-full bg-[#BAF93A] hover:bg-[#aef02b] text-[#14141A] text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             Scan receipt
           </button>
@@ -300,51 +378,51 @@ export function LandingView({
       </div>
 
       {/* Center Floating Cards Visual Showcase */}
-      <main className="relative z-10 w-full max-w-2xl mx-auto px-5 sm:px-8 py-6 sm:py-8 flex-1 flex flex-col justify-between gap-6">
-        <div className="relative my-auto py-4 min-h-[240px] sm:min-h-[265px] flex items-center justify-center">
+      <main className="relative z-10 w-full max-w-2xl mx-auto px-4 sm:px-8 pt-4 sm:py-8 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] flex-1 flex flex-col justify-between gap-4 sm:gap-6">
+        <div className="relative my-auto py-3 min-h-[195px] sm:min-h-[265px] flex items-center justify-center">
           {/* Acid Lime Tilted Card */}
-          <div className="relative -rotate-6 -translate-x-10 sm:-translate-x-16 translate-y-6 w-[225px] sm:w-[265px] rounded-[24px] bg-[#BAF93A] text-[#14141A] p-4 sm:p-5 shadow-2xl">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <span className="font-display font-bold text-sm sm:text-base truncate">
+          <div className="relative -rotate-6 -translate-x-2 sm:-translate-x-12 translate-y-4 sm:translate-y-6 w-[168px] sm:w-[255px] rounded-[22px] sm:rounded-[24px] bg-[#BAF93A] text-[#14141A] p-3.5 sm:p-5 shadow-2xl">
+            <div className="flex items-center justify-between gap-1.5 mb-2 sm:mb-2.5">
+              <span className="font-display font-bold text-[13px] sm:text-base truncate">
                 Osteria Verde
               </span>
-              <ArrowUpRight className="w-4 h-4 shrink-0" />
+              <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             </div>
-            <div className="flex items-center gap-1.5 mb-4">
-              <span className="px-2.5 py-0.5 rounded-full bg-[#5E28D6] text-white text-[10px] font-bold">
+            <div className="flex items-center gap-1 sm:gap-1.5 mb-3 sm:mb-4">
+              <span className="px-2 sm:px-2.5 py-0.5 rounded-full bg-[#5E28D6] text-white text-[9px] sm:text-[10px] font-bold whitespace-nowrap">
                 TAX 8.8%
               </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#14141A] text-[#BAF93A] text-[10px] font-bold">
+              <span className="px-2 sm:px-2.5 py-0.5 rounded-full bg-[#14141A] text-[#BAF93A] text-[9px] sm:text-[10px] font-bold whitespace-nowrap">
                 TIP 18%
               </span>
             </div>
-            <div className="flex items-center justify-between text-xs font-mono font-bold">
+            <div className="flex items-center justify-between text-[11px] sm:text-xs font-mono font-bold">
               <span>8 items split</span>
-              <span className="w-6 h-6 rounded-full border-2 border-[#5E28D6] border-t-transparent" />
+              <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 border-[#5E28D6] border-t-transparent shrink-0" />
             </div>
           </div>
 
           {/* Frosted Glass Overlapping Card */}
-          <div className="relative z-10 rotate-6 translate-x-2 sm:translate-x-4 -translate-y-2 w-[205px] sm:w-[240px] -ml-14 sm:-ml-12 rounded-[24px] bg-white/75 dark:bg-white/15 backdrop-blur-xl border border-black/10 dark:border-white/25 p-4 sm:p-5 text-[#14141A] dark:text-white shadow-2xl">
-            <p className="font-display font-bold text-sm sm:text-base leading-tight">
+          <div className="relative z-10 rotate-6 translate-x-1 sm:translate-x-4 -translate-y-2 w-[158px] sm:w-[235px] -ml-7 sm:-ml-12 rounded-[22px] sm:rounded-[24px] bg-white/75 dark:bg-white/15 backdrop-blur-xl border border-black/10 dark:border-white/25 p-3.5 sm:p-5 text-[#14141A] dark:text-white shadow-2xl">
+            <p className="font-display font-bold text-[13px] sm:text-base leading-tight">
               4 Friends
               <br />
               $378.09 Total
             </p>
-            <p className="text-[11px] sm:text-xs text-slate-600 dark:text-white/80 mt-1">
+            <p className="text-[10px] sm:text-xs text-slate-600 dark:text-white/80 mt-1">
               No sign-up needed
             </p>
-            <div className="mt-3.5 flex items-center gap-2">
+            <div className="mt-3 sm:mt-3.5 flex items-center gap-2">
               <div className="flex-1 h-2 rounded-full bg-black/10 dark:bg-white/20 overflow-hidden">
                 <div className="w-3/4 h-full rounded-full bg-[#5E28D6] dark:bg-[#BAF93A]" />
               </div>
-              <span className="font-mono text-[11px] font-bold">75%</span>
+              <span className="font-mono text-[10px] sm:text-[11px] font-bold">75%</span>
             </div>
           </div>
 
           {/* Mint Cyan Circular Stamp Badge */}
           <div
-            className="absolute left-3 sm:left-16 top-1 sm:top-0 w-[78px] h-[78px] sm:w-[86px] sm:h-[86px] rounded-full bg-[#88F7F4] text-[#14141A] flex items-center justify-center shadow-xl -rotate-12 z-20"
+            className="absolute left-3 sm:left-16 -top-1 sm:top-0 w-[64px] h-[64px] sm:w-[86px] sm:h-[86px] rounded-full bg-[#88F7F4] text-[#14141A] flex items-center justify-center shadow-xl -rotate-12 z-20"
             aria-hidden="true"
           >
             <svg viewBox="0 0 100 100" className="w-full h-full p-1">
@@ -452,6 +530,16 @@ export function LandingView({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-600 dark:text-white/80">
                   <span>Drag & drop JPG, PNG, WebP here</span>
                   <div className="flex items-center gap-3">
+                    {onOpenDownload && !isNativeApp() && (
+                      <button
+                        type="button"
+                        onClick={onOpenDownload}
+                        className="font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Download APK</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleCreateBlank}

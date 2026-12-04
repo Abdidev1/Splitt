@@ -1,0 +1,10 @@
+{
+	"appId": "app.splitt.billsplitter",
+	"appName": "Splitt",
+	"webDir": "dist",
+	"backgroundColor": "#5E28D6",
+	"android": {
+		"allowMixedContent": false,
+		"backgroundColor": "#5E28D6"
+	}
+}

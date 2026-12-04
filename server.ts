@@ -200,6 +200,17 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
+  // Allow native Capacitor APK WebView origins (https://localhost, capacitor://localhost)
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     const key = process.env.GEMINI_API_KEY;
     res.json({
@@ -715,6 +726,10 @@ async function startServer() {
           paymentInfo: { method: 'venmo', handle: '' },
           receiptImageDataUrl: safePreview,
           scanSource: 'local',
+          scanNote:
+            typeof parsedBill.scanNote === 'string' && parsedBill.scanNote.trim()
+              ? parsedBill.scanNote.trim().slice(0, 180)
+              : undefined,
           createdAt: now,
           updatedAt: now,
         };
@@ -778,6 +793,42 @@ async function startServer() {
     broadcastRoomState(roomId, updated);
     return res.json({ bill: updated, presenceCount: getPresenceCount(roomId) });
   });
+
+  // Serve compiled Android APK directly for download (/api/download-apk bypasses any cached SW)
+  const serveApk = (req: express.Request, res: express.Response) => {
+    const apkDist = path.resolve(process.cwd(), 'apk-dist', 'Splitt.apk');
+    const publicApk = path.resolve(process.cwd(), 'public', 'Splitt.apk');
+    const target = fs.existsSync(apkDist) ? apkDist : publicApk;
+    if (!fs.existsSync(target)) {
+      return res.status(404).send('APK not built yet.');
+    }
+
+    const stat = fs.statSync(target);
+    const totalSize = stat.size;
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.setHeader('X-APK-Total-Bytes', String(totalSize));
+
+    const rawOffset = req.query.offset;
+    const rawLimit = req.query.limit;
+    if (typeof rawOffset === 'string' && typeof rawLimit === 'string') {
+      const offset = Math.max(0, Math.min(totalSize, Number.parseInt(rawOffset, 10) || 0));
+      const limit = Math.max(1, Math.min(12 * 1024 * 1024, Number.parseInt(rawLimit, 10) || 8 * 1024 * 1024));
+      const end = Math.min(totalSize - 1, offset + limit - 1);
+      if (offset >= totalSize) {
+        return res.status(204).end();
+      }
+      res.status(200);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Length', String(end - offset + 1));
+      return fs.createReadStream(target, { start: offset, end }).pipe(res);
+    }
+
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="Splitt.apk"');
+    return res.sendFile(target);
+  };
+  app.get('/api/download-apk', serveApk);
+  app.get('/Splitt.apk', serveApk);
 
   // Vite dev middleware or static dist serving
   const isProd = process.env.NODE_ENV === 'production';
