@@ -39,7 +39,8 @@ export function AppDownloadPage({
 
     try {
       let bytes: Uint8Array;
-      const res = await fetch('/api/download-apk', {
+      const cacheBust = Date.now();
+      const res = await fetch(`/api/download-apk?t=${cacheBust}`, {
         cache: 'no-store',
         credentials: 'include',
       });
