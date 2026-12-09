@@ -64,12 +64,16 @@ export function ShareReceiptModal({ bill, shareUrl, onClose }: ShareReceiptModal
       }
     }
 
+    const blobUrl = imageBlob ? URL.createObjectURL(imageBlob) : null;
     const link = document.createElement('a');
     link.download = fileName;
-    link.href = imageUrl;
+    link.href = blobUrl || imageUrl;
     document.body.appendChild(link);
     link.click();
     link.remove();
+    if (blobUrl) {
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+    }
     setDownloaded(true);
     setShareNote('Receipt PNG downloaded.');
     window.setTimeout(() => setDownloaded(false), 2200);

@@ -88,13 +88,12 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets and compiled Splitt APK metadata into dist/ so
+      // deployed production builds always resolve them reliably.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -107,6 +106,40 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+
+          const apkDist = path.resolve(__dirname, 'apk-dist', 'Splitt.apk');
+          const distApk = path.resolve(distDir, 'Splitt.apk');
+          let apkSizeBytes = 0;
+          if (fs.existsSync(distDir) && fs.existsSync(apkDist)) {
+            fs.copyFileSync(apkDist, distApk);
+            apkSizeBytes = fs.statSync(distApk).size;
+          }
+
+          let versionCode = 1;
+          let versionName = '1.0';
+          const gradlePath = path.resolve(__dirname, 'android/app/build.gradle');
+          if (fs.existsSync(gradlePath)) {
+            const gradleContent = fs.readFileSync(gradlePath, 'utf8');
+            const codeMatch = gradleContent.match(/versionCode\s+(\d+)/);
+            const nameMatch = gradleContent.match(/versionName\s+"([^"]+)"/);
+            if (codeMatch) versionCode = Number.parseInt(codeMatch[1], 10) || 1;
+            if (nameMatch) versionName = nameMatch[1];
+          }
+
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.resolve(distDir, 'app-version.json'),
+              JSON.stringify({
+                versionCode,
+                versionName,
+                apkSizeBytes,
+                apkAvailable: apkSizeBytes > 500_000,
+                downloadPath: '/api/download-apk',
+                releaseNotes:
+                  'Built-in automatic APK updates, neon nebula receipt cards, and reliable Android download & share.',
+              })
+            );
           }
         },
       },

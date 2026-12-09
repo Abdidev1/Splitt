@@ -32,7 +32,7 @@ jobs:
           fi
           npm run build
           npx cap sync android
-          rm -rf android/app/src/main/assets/public/assets/aistudio android/app/src/main/assets/public/*.apk
+          rm -rf android/app/src/main/assets/public/assets/aistudio android/app/src/main/assets/public/*.apk android/app/src/main/assets/public/app-version.json
 
       - name: Build Debug APK
         working-directory: android

@@ -6,6 +6,7 @@ import { LandingView, type RecentSplitSummary } from './components/LandingView.t
 import { BillWorkspace } from './components/BillWorkspace.tsx';
 import { SnapSplitLogo } from './components/SnapSplitLogo.tsx';
 import { AppDownloadPage } from './components/AppDownloadPage.tsx';
+import { AppUpdateBanner } from './components/AppUpdateBanner.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { getApiUrl, loadLocalBillRoom, saveLocalBillRoom } from './utils/apiBase.ts';
 
@@ -248,6 +249,7 @@ export default function App() {
           onToggleTheme={toggleTheme}
         />
         <OfflineIndicator />
+        <AppUpdateBanner />
       </>
     );
   }
@@ -261,6 +263,7 @@ export default function App() {
           onToggleTheme={toggleTheme}
         />
         <OfflineIndicator />
+        <AppUpdateBanner />
       </>
     );
   }
@@ -276,6 +279,7 @@ export default function App() {
         onToggleTheme={toggleTheme}
       />
       <OfflineIndicator />
+      <AppUpdateBanner />
     </>
   );
 }

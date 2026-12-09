@@ -794,12 +794,52 @@ async function startServer() {
     return res.json({ bill: updated, presenceCount: getPresenceCount(roomId) });
   });
 
+  // Return authoritative Android APK version metadata for the built-in in-app updater
+  const getApkFileTarget = () => {
+    const apkDist = path.resolve(process.cwd(), 'apk-dist', 'Splitt.apk');
+    const distApk = path.resolve(process.cwd(), 'dist', 'Splitt.apk');
+    const publicApk = path.resolve(process.cwd(), 'public', 'Splitt.apk');
+    if (fs.existsSync(apkDist)) return apkDist;
+    if (fs.existsSync(distApk)) return distApk;
+    if (fs.existsSync(publicApk)) return publicApk;
+    return null;
+  };
+
+  app.get('/api/app-version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    let versionCode = 1;
+    let versionName = '1.0';
+    try {
+      const gradlePath = path.resolve(process.cwd(), 'android', 'app', 'build.gradle');
+      if (fs.existsSync(gradlePath)) {
+        const gradleContent = fs.readFileSync(gradlePath, 'utf8');
+        const codeMatch = gradleContent.match(/versionCode\s+(\d+)/);
+        const nameMatch = gradleContent.match(/versionName\s+"([^"]+)"/);
+        if (codeMatch) versionCode = Number.parseInt(codeMatch[1], 10) || 1;
+        if (nameMatch) versionName = nameMatch[1];
+      }
+    } catch {
+      // Fall back to defaults if build.gradle cannot be read
+    }
+
+    const target = getApkFileTarget();
+    const apkSizeBytes = target ? fs.statSync(target).size : 0;
+
+    res.json({
+      versionCode,
+      versionName,
+      apkSizeBytes,
+      apkAvailable: Boolean(target && apkSizeBytes > 500_000),
+      downloadPath: '/api/download-apk',
+      releaseNotes:
+        'Built-in automatic APK updates, neon nebula receipt cards, and reliable Android download & share.',
+    });
+  });
+
   // Serve compiled Android APK directly for download (/api/download-apk bypasses any cached SW)
   const serveApk = (req: express.Request, res: express.Response) => {
-    const apkDist = path.resolve(process.cwd(), 'apk-dist', 'Splitt.apk');
-    const publicApk = path.resolve(process.cwd(), 'public', 'Splitt.apk');
-    const target = fs.existsSync(apkDist) ? apkDist : publicApk;
-    if (!fs.existsSync(target)) {
+    const target = getApkFileTarget();
+    if (!target) {
       return res.status(404).send('APK not built yet.');
     }
 

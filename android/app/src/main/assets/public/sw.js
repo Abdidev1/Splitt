@@ -90,7 +90,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "122e30a038f1cebbcd97d8dc2df891f3"
   }, {
     "url": "index.html",
-    "revision": "8319a90ec3002f64e305ec94c1728a6a"
+    "revision": "ac4204d2ac2f620bfae2c3874f44dcdd"
   }, {
     "url": "icon.svg",
     "revision": "ded25315919e8f0665991c1251fbe06f"
@@ -101,19 +101,16 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "src/assets/images/splitt-wordmark.png",
     "revision": "3b780c7d439e6424e5d112a0a3b56c03"
   }, {
-    "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
-    "revision": null
-  }, {
-    "url": "assets/src-CQfbBFFm.js",
+    "url": "assets/src-BYN87U5s.js",
     "revision": null
   }, {
     "url": "assets/splitt-wordmark-w_KSQ9jQ.png",
     "revision": null
   }, {
-    "url": "assets/index-CuhsNLPQ.js",
+    "url": "assets/index-Dq0yJlaC.js",
     "revision": null
   }, {
-    "url": "assets/index-CelGf9e5.css",
+    "url": "assets/index-CdzSxHws.css",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",

@@ -4,7 +4,7 @@ import App from './App.tsx';
 import './index.css';
 import {isNativeApp} from './utils/apiBase.ts';
 
-if (isNativeApp()) {
+if (isNativeApp() || import.meta.env.DEV) {
   try {
     if ('serviceWorker' in navigator) {
       void navigator.serviceWorker
@@ -18,7 +18,7 @@ if (isNativeApp()) {
         .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
         .catch(() => {});
     }
-    if ('indexedDB' in window && typeof indexedDB.databases === 'function') {
+    if (isNativeApp() && 'indexedDB' in window && typeof indexedDB.databases === 'function') {
       void indexedDB
         .databases()
         .then((dbs) => {

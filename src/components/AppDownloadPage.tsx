@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -13,6 +13,8 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
+import { getApiUrl } from '../utils/apiBase.ts';
+import { fetchLatestAppVersion, type ServerAppVersion } from '../utils/appUpdater.ts';
 
 interface AppDownloadPageProps {
   onBackHome: () => void;
@@ -30,30 +32,54 @@ export function AppDownloadPage({
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [downloadSuccess, setDownloadSuccess] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [latestApk, setLatestApk] = useState<ServerAppVersion | null>(null);
+
+  useEffect(() => {
+    void fetchLatestAppVersion().then((info) => {
+      if (info) setLatestApk(info);
+    });
+  }, []);
 
   const handleDownloadApk = async () => {
     setDownloading(true);
     setDownloadError(null);
     setDownloadSuccess(null);
-    setProgressLabel('Starting download…');
+    setProgressLabel('Checking APK package…');
 
     try {
-      let bytes: Uint8Array;
       const cacheBust = Date.now();
-      const res = await fetch(`/api/download-apk?t=${cacheBust}`, {
-        cache: 'no-store',
-        credentials: 'include',
-      });
+      const primaryUrl = getApiUrl('/api/download-apk');
+      const staticFallbackUrl = getApiUrl('/Splitt.apk');
 
-      if (res.status === 400 || res.status === 413) {
-        // Proxy capped single response size; download in 8 MB slices seamlessly
-        const CHUNK_SIZE = 8 * 1024 * 1024;
+      const probeUrl = async (url: string) => {
+        const res = await fetch(`${url}?t=${cacheBust}`, {
+          method: 'HEAD',
+          cache: 'no-store',
+          credentials: 'include',
+        }).catch(() => null);
+        if (!res || !res.ok) return { ok: false, status: res?.status ?? 0, totalBytes: 0, isHtml: false };
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        const totalBytes = Number(
+          res.headers.get('x-apk-total-bytes') ||
+            res.headers.get('content-length') ||
+            '0'
+        );
+        return {
+          ok: !ct.includes('text/html'),
+          status: res.status,
+          totalBytes,
+          isHtml: ct.includes('text/html'),
+        };
+      };
+
+      const CHUNK_SIZE = 4 * 1024 * 1024;
+      const downloadApiChunks = async (baseUrl: string, knownTotalBytes: number): Promise<Uint8Array> => {
         const parts: Uint8Array[] = [];
         let offset = 0;
-        let totalBytes = 0;
+        let totalBytes = knownTotalBytes;
         while (true) {
           const partRes = await fetch(
-            `/api/download-apk?offset=${offset}&limit=${CHUNK_SIZE}`,
+            `${baseUrl}?offset=${offset}&limit=${CHUNK_SIZE}&t=${cacheBust}`,
             { cache: 'no-store', credentials: 'include' }
           );
           if (partRes.status === 204) break;
@@ -76,20 +102,73 @@ export function AppDownloadPage({
           }
           if (totalBytes > 0 && offset >= totalBytes) break;
         }
-        bytes = new Uint8Array(offset);
+        const combined = new Uint8Array(offset);
         let pos = 0;
         for (const p of parts) {
-          bytes.set(p, pos);
+          combined.set(p, pos);
           pos += p.byteLength;
         }
-      } else {
+        return combined;
+      };
+
+      const downloadStreamOrRange = async (baseUrl: string, knownTotal: number): Promise<Uint8Array> => {
+        const res = await fetch(`${baseUrl}?t=${cacheBust}`, {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+
+        if (res.status === 400 || res.status === 413) {
+          if (baseUrl === primaryUrl) {
+            return downloadApiChunks(baseUrl, knownTotal);
+          }
+          // Static file Range requests fallback
+          const parts: Uint8Array[] = [];
+          let offset = 0;
+          let totalBytes = knownTotal;
+          while (true) {
+            const end = totalBytes > 0 ? Math.min(totalBytes - 1, offset + CHUNK_SIZE - 1) : offset + CHUNK_SIZE - 1;
+            const partRes = await fetch(`${baseUrl}?t=${cacheBust}`, {
+              cache: 'no-store',
+              credentials: 'include',
+              headers: { Range: `bytes=${offset}-${end}` },
+            });
+            if (partRes.status === 416) break;
+            if (!partRes.ok) {
+              throw new Error(`Server returned ${partRes.status}. Please refresh and try again.`);
+            }
+            const contentRange = partRes.headers.get('content-range');
+            if (contentRange) {
+              const m = contentRange.match(/\/(\d+)$/);
+              if (m) totalBytes = Number(m[1]);
+            }
+            const slice = new Uint8Array(await partRes.arrayBuffer());
+            if (slice.byteLength === 0) break;
+            parts.push(slice);
+            offset += slice.byteLength;
+            const mb = (offset / (1024 * 1024)).toFixed(1);
+            if (totalBytes > 0) {
+              setProgressLabel(`Downloading ${mb} / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB…`);
+            } else {
+              setProgressLabel(`Downloading ${mb} MB…`);
+            }
+            if (totalBytes > 0 && offset >= totalBytes) break;
+            if (partRes.status === 200) break; // Server ignored Range and sent full body
+          }
+          const combined = new Uint8Array(offset);
+          let pos = 0;
+          for (const p of parts) {
+            combined.set(p, pos);
+            pos += p.byteLength;
+          }
+          return combined;
+        }
+
         if (!res.ok) {
           throw new Error(`Server returned ${res.status}. Please refresh and try again.`);
         }
 
-        const contentLength = Number(res.headers.get('content-length') || '0');
+        const contentLength = Number(res.headers.get('content-length') || String(knownTotal || 0));
         const reader = res.body?.getReader();
-
         if (reader) {
           const chunks: Uint8Array[] = [];
           let received = 0;
@@ -101,22 +180,39 @@ export function AppDownloadPage({
               received += value.byteLength;
               const mb = (received / (1024 * 1024)).toFixed(1);
               if (contentLength > 0) {
-                const totalMb = (contentLength / (1024 * 1024)).toFixed(1);
-                setProgressLabel(`Downloading ${mb} / ${totalMb} MB…`);
+                setProgressLabel(`Downloading ${mb} / ${(contentLength / (1024 * 1024)).toFixed(1)} MB…`);
               } else {
                 setProgressLabel(`Downloading ${mb} MB…`);
               }
             }
           }
-          bytes = new Uint8Array(received);
-          let offset = 0;
+          const combined = new Uint8Array(received);
+          let pos = 0;
           for (const chunk of chunks) {
-            bytes.set(chunk, offset);
-            offset += chunk.byteLength;
+            combined.set(chunk, pos);
+            pos += chunk.byteLength;
           }
+          return combined;
+        }
+
+        return new Uint8Array(await res.arrayBuffer());
+      };
+
+      const apiProbe = await probeUrl(primaryUrl);
+      let bytes: Uint8Array;
+      setProgressLabel('Starting download…');
+
+      if (apiProbe.ok && apiProbe.totalBytes > CHUNK_SIZE) {
+        bytes = await downloadApiChunks(primaryUrl, apiProbe.totalBytes);
+      } else if (apiProbe.ok) {
+        bytes = await downloadStreamOrRange(primaryUrl, apiProbe.totalBytes);
+      } else {
+        // Fallback to static /Splitt.apk (e.g. if live site serves dist/ statically)
+        const staticProbe = await probeUrl(staticFallbackUrl);
+        if (staticProbe.ok && staticProbe.totalBytes > 500_000) {
+          bytes = await downloadStreamOrRange(staticFallbackUrl, staticProbe.totalBytes);
         } else {
-          const buf = await res.arrayBuffer();
-          bytes = new Uint8Array(buf);
+          bytes = await downloadStreamOrRange(primaryUrl, 0);
         }
       }
 
@@ -240,7 +336,7 @@ export function AppDownloadPage({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="px-3 py-1 rounded-full bg-[#14141A] text-[#BAF93A] text-[11px] font-bold">
-                  ANDROID APK
+                  ANDROID APK{latestApk ? ` · v${latestApk.versionName}` : ''}
                 </span>
                 <Smartphone className="w-4 h-4" />
               </div>
@@ -249,7 +345,7 @@ export function AppDownloadPage({
                 Download Splitt.apk
               </h2>
               <p className="text-xs sm:text-sm text-[#14141A]/85 leading-relaxed">
-                Installable Android app (<code className="font-mono font-bold">app.splitt.billsplitter</code>, Android 6.0+) with receipt camera, offline OCR, bill splitting, and PNG export.
+                Installable Android app (<code className="font-mono font-bold">app.splitt.billsplitter</code>, Android 6.0+) with receipt camera, offline OCR, built-in auto-updates, and PNG export.
               </p>
 
               <ol className="rounded-2xl bg-black/8 p-3.5 space-y-1.5 text-xs text-[#14141A]/90">
@@ -294,11 +390,13 @@ export function AppDownloadPage({
               </button>
 
               <a
-                href="/api/download-apk"
+                href={getApiUrl('/Splitt.apk')}
                 download="Splitt.apk"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="block text-center text-[11px] font-semibold text-[#14141A]/80 hover:underline py-1"
               >
-                Direct link fallback (/api/download-apk)
+                Direct link fallback (/Splitt.apk)
               </a>
             </div>
           </div>

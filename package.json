@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "android:sync": "npm run build && npx cap sync android"
+    "android:sync": "npm run build && npx cap sync android && rm -rf android/app/src/main/assets/public/assets/aistudio android/app/src/main/assets/public/*.apk android/app/src/main/assets/public/app-version.json"
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
